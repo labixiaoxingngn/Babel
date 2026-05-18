@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>Babel Dashboard 🗼</title>
+<style>
+:root{--bg:#0a0a0f;--card:#141420;--accent:#f59e0b;--text:#e2e8f0;--dim:#64748b;--green:#22c55e;--red:#ef4444}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:system-ui;min-height:100vh}
+header{background:var(--card);border-bottom:1px solid #1e1e30;padding:16px 24px;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:1.4em} .actions{display:flex;gap:8px}
+.btn{background:var(--accent);color:#000;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:bold}
+.btn:disabled{opacity:0.5}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:24px;max-width:1400px;margin:0 auto}
+.card{background:var(--card);border-radius:12px;padding:20px;border:1px solid #1e1e30}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px}
+.stat{text-align:center;padding:12px;background:#1a1a2e;border-radius:8px}
+.stat .val{font-size:1.5em;font-weight:bold;color:var(--accent)}
+.stat .lbl{font-size:0.7em;color:var(--dim);margin-top:4px}
+.translate-box{display:flex;gap:12px}
+.translate-box textarea{flex:1;background:#1a1a2e;border:1px solid #30363d;border-radius:8px;padding:12px;color:var(--text);font-size:14px;resize:vertical;min-height:80px}
+.translate-box .result{flex:1;background:#1a1a2e;border:1px solid var(--accent);border-radius:8px;padding:12px;min-height:80px}
+.log-entry{font-size:0.82em;padding:6px 10px;border-left:3px solid var(--accent);margin:4px 0;background:#1a1a2e;border-radius:0 6px 6px 0;font-family:monospace}
+.agent-row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #1e1e30}
+.agent-row .name{font-weight:500} .agent-row .metrics{color:var(--dim);font-size:0.82em}
+</style></head>
+<body>
+<header>
+  <h1>🗼 Babel Dashboard</h1>
+  <div class="actions">
+    <input id="game-input" placeholder="游戏窗口标题..." style="background:#1a1a2e;border:1px solid #30363d;border-radius:6px;padding:8px 12px;color:var(--text)">
+    <button class="btn" onclick="attach()">附加游戏</button>
+    <button class="btn" onclick="detach()" style="background:var(--red)">分离</button>
+  </div>
+</header>
+<main>
+  <div class="card full-width" style="grid-column:1/-1">
+    <div class="translate-box">
+      <textarea id="source-text" placeholder="输入要翻译的文本...">Hello World</textarea>
+      <div style="display:flex;align-items:center"><button class="btn" onclick="translate()">→翻译</button></div>
+      <div class="result" id="translated-text">等待翻译...</div>
+    </div>
+  </div>
+  <div class="card"><h2 style="color:var(--dim);font-size:0.9em;text-transform:uppercase;margin-bottom:12px">运行概览</h2>
+    <div class="stat-grid" id="overview"></div>
+  </div>
+  <div class="card"><h2 style="color:var(--dim);font-size:0.9em;text-transform:uppercase;margin-bottom:12px">Agent 状态</h2>
+    <div id="agents-list"></div>
+  </div>
+  <div class="card full-width" style="grid-column:1/-1"><h2 style="color:var(--dim);font-size:0.9em;text-transform:uppercase;margin-bottom:12px">翻译日志</h2>
+    <div id="log" style="max-height:200px;overflow-y:auto"></div>
+  </div>
+</main>
+<script>
+const API='http://localhost:8004';
+let timer=null;
+function startPoll(){timer=setInterval(fetchStatus,2000)}
+async function fetchStatus(){
+  try{const r=await fetch(API+'/api/v1/status');const d=await r.json();updateUI(d)}catch(e){}
+}
+function updateUI(d){
+  document.getElementById('overview').innerHTML=
+    `<div class="stat"><div class="val">${d.state||'idle'}</div><div class="lbl">状态</div></div>
+     <div class="stat"><div class="val">${d.cycles||0}</div><div class="lbl">循环</div></div>
+     <div class="stat"><div class="val">${d.texts_translated||0}</div><div class="lbl">已翻译</div></div>
+     <div class="stat"><div class="val">${(d.total_tokens||0)>1e6?(d.total_tokens/1e6).toFixed(1)+'M':d.total_tokens||0}</div><div class="lbl">Token</div></div>`;
+  let agentsHTML='';
+  for(const[name,m]of Object.entries(d.agents||{})){
+    agentsHTML+=`<div class="agent-row"><span class="name">${name}</span><span class="metrics">${m.cycles||0} cycles · ${m.texts||0} texts</span></div>`}
+  document.getElementById('agents-list').innerHTML=agentsHTML||'<div class="agent-row">No agents</div>'
+}
+async function translate(){
+  const text=document.getElementById('source-text').value;
+  try{const r=await fetch(API+'/api/v1/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    const d=await r.json();document.getElementById('translated-text').textContent=d.translated||'error';
+    addLog(`${text.slice(0,40)} → ${(d.translated||'').slice(0,40)} [${d.model||'?'}]`)}catch(e){}
+}
+async function attach(){
+  const game=document.getElementById('game-input').value||'Game';
+  try{await fetch(API+'/api/v1/attach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({game_window:game})});
+    startPoll();addLog('🗼 Attached: '+game)}catch(e){addLog('❌ '+e.message)}
+}
+async function detach(){
+  try{await fetch(API+'/api/v1/detach',{method:'POST'});clearInterval(timer);addLog('🗼 Detached')}catch(e){}
+}
+function addLog(msg){const d=document.createElement('div');d.className='log-entry';d.textContent=new Date().toLocaleTimeString()+' '+msg;document.getElementById('log').prepend(d)}
+addLog('API: '+API)
+</script></body></html>
